@@ -1,0 +1,33 @@
+{
+  "_comment": "WorkBuddy 加油站签到配置（接口来自本机客户端 5.12.3 静态资源 + 运行日志实测域名）。不含凭证，只作 CHECKIN_CONFIG 使用；ACCESS_TOKEN 仍需你通过 Secret 注入。",
+  "base_url": "https://www.workbuddy.cn",
+  "auth": {
+    "header": "Authorization",
+    "prefix": "Bearer "
+  },
+  "retry": {
+    "attempts": 3,
+    "delay_seconds": 2,
+    "timeout_seconds": 20
+  },
+  "endpoints": {
+    "balance": {
+      "method": "POST",
+      "path": "/v2/billing/meter/get-user-resource-summary",
+      "headers": {"X-User-Id": "c3b57459-6405-4180-adea-9dcff7bb7e1c"},
+      "body": {},
+      "success": {"path": "code", "equals": [0, 200]}
+    },
+    "checkin": {
+      "method": "POST",
+      "path": "/v2/billing/meter/daily-checkin",
+      "headers": {"X-User-Id": "c3b57459-6405-4180-adea-9dcff7bb7e1c"},
+      "body": {},
+      "success": {"path": "code", "equals": [0, 200]}
+    }
+  },
+  "response": {
+    "balance_path": "data.credit",
+    "points_path": "data.credit"
+  }
+}

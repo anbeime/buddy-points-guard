@@ -57,6 +57,14 @@
 
 **没有 Secret 时**：`CHECKIN_CONFIG` 会 fallback 到仓库内 `config/config.example.json`（占位地址，会请求失败），`ACCESS_TOKEN` 缺失则直接退出码 2。所以必须先配 Secret。
 
+**已提取的真实接口**：`config/config.workbuddy.json` 已按 WorkBuddy 5.12.3 客户端静态资源 + 运行日志实测域名写好：
+- `base_url`: `https://www.workbuddy.cn`
+- 签到：`POST /v2/billing/meter/daily-checkin`
+- 余额：`POST /v2/billing/meter/get-user-resource-summary`
+- 已带 `X-User-Id` 头；`Authorization: Bearer` 由 `ACCESS_TOKEN` 自动注入
+
+猫猫接口在该版本客户端静态资源中未出现，因此该文件不含猫猫端点——脚本会**安全跳过猫猫步骤**，不影响签到结论。把该文件内容粘进 `CHECKIN_CONFIG` 即可。
+
 ---
 
 ## 三、如何抓包得到 CHECKIN_CONFIG
