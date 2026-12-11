@@ -1,0 +1,74 @@
+name: Buddy 加油站积分提醒（合规版）
+
+# 合规边界：只做定时提醒 + 打卡记录 + 连续天数追踪。
+# 不模拟点击、不逆向接口、不读取或保存 Cookie / Token / 账号密码。
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 北京时间 09:00（UTC+8）
+    - cron: "0 12 * * *"  # 北京时间 20:00（UTC+8），兜底提醒
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "运行模式：remind / fallback / checkin / status"
+        required: true
+        default: "remind"
+        type: choice
+        options:
+          - remind
+          - fallback
+          - checkin
+          - status
+
+permissions:
+  contents: write
+
+concurrency:
+  group: buddy-points-guard
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine run mode
+        id: mode
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            HOUR_UTC=$(date -u +%H)
+            if [ "$HOUR_UTC" = "01" ]; then
+              echo "value=remind" >> "$GITHUB_OUTPUT"
+            else
+              echo "value=fallback" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "value=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run reminder
+        shell: bash
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          TZ: Asia/Shanghai
+        run: |
+          PY=$(command -v python3 || command -v python)
+          "$PY" scripts/points.py "${{ steps.mode.outputs.value }}"
+
+      - name: Persist check-in state
+        if: steps.mode.outputs.value == 'checkin'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/checkins.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: record check-in $(date -u +%F)"
+            git push
+          else
+            echo "No state change to commit"
+          fi
