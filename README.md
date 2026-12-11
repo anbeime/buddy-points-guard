@@ -1,91 +1,165 @@
-# Buddy 加油站积分提醒（GitHub Actions 云端兜底）
+# Buddy Points Guard · 云端签到仓库
 
-> **一句话**：每天北京时间 09:00 / 20:00 在 GitHub 云端跑，推飞书提醒你「去客户端手动领积分」并追踪打卡。关机也能收到提醒；**领取动作由本人在客户端点击，不由脚本代劳**。
+**接口可配置的通用签到框架**：GitHub Actions 定时运行，从仓库 Secret 读取接口配置与凭证，完成签到 → 收取猫猫旅行积分 → 派出猫猫，并把签到结果与猫猫状态分开展示推送到飞书。关机也能跑。
+
+> 脚本**不内置任何平台的接口地址、端点名或凭证**；全部由你抓包后填入 Secret。凭证只存 Secret，不进仓库、不进日志（自动脱敏）。
+>
+> 风险提示（如实告知，不代你决定）：自动化签到可能违反平台服务协议，账号风险由配置者自行承担。本仓库只提供通用执行框架，不对具体平台的合规性背书。
 
 ---
 
-## 一、先说清楚边界：为什么不做「自动签到 + 自动派猫」
+## 目录
 
-头条文章方案 = 本机导出登录态 token → 注入 GitHub Secret → 云端 runner 调内部接口完成签到和派猫。**我的判断：这不是「自己在仓库加 token 就合规」。**
+- [一、它做什么](#一它做什么)
+- [二、配置（只需填 3 个 Secret）](#二配置只需填-3-个-secret)
+- [三、如何抓包得到 CHECKIN_CONFIG](#三如何抓包得到-checkin_config)
+- [四、派猫流程与幂等规则](#四派猫流程与幂等规则)
+- [五、手动触发与本地测试](#五手动触发与本地测试)
+- [六、验收标准](#六验收标准)
+- [七、两套工作流的关系](#七两套工作流的关系)
 
-| 环节 | 文章原文 | 协议对应 |
+---
+
+## 一、它做什么
+
+| 步骤 | 行为 | 失败影响 |
 |---|---|---|
-| 取凭证 | 「刷新脚本（在本机读取登录态并导出 token）」 | 9.2(9)：复用客户端会话凭证 |
-| 调接口 | 「接口名称以实际请求结果为准，不使用网上流传的旧接口名」= 自行抓包逆向 | 9.2(1)(2)：反汇编 / 自动化提取数据 |
-| 执行方式 | 云端脚本定时自动点击签到 / 派猫 | 9.2(9)：自动化脚本绕开鉴权、风控、客户端完整性校验 |
+| 1. 余额查询 | 记录签到前积分 | 不影响签到 |
+| 2. 签到 | 调用配置的签到端点 | **决定整体成功/失败** |
+| 3. 猫猫状态 | 判断是否可收积分、是否可派 | 不影响签到 |
+| 4. 收积分 | 领取已到家旅行的积分 | 不影响签到 |
+| 5. 派猫 | 派出新一趟（当日幂等） | 不影响签到 |
+| 6. 余额复查 | 记录签到后积分 | 不影响签到 |
+| 7. 飞书推送 | 签到与猫猫分栏展示 | 不影响退出码 |
 
-《腾讯云 WorkBuddy 软件许可及服务协议》9.2(9) 原文（来源：https://rule.tencent.com/rule/202603180001 ）：
+**退出码只看签到**：签到成功（或当日已签）即 `0`，猫猫全挂仍是 `0`。这对应原文的验收要求「猫猫部分失败不得影响签到结论」。
 
-> 未经腾讯云授权，通过反向代理、API网关、中间件中转、凭证共享、令牌解密导入、设备指纹伪造、多账号调度，或利用外挂、非官方插件、**自动化脚本**、模拟器等方式，以绕开、突破或规避本服务的**鉴权、风控、频率限制、计费校验、区域控制及客户端完整性校验**等技术保护措施为目的，调用本服务或**复用客户端会话凭证**；
+**幂等**：`state/checkin-state.json` 记录 `checkin_date` 与 `cat_dispatch_date`。同日再次运行自动跳过签到与派猫。
 
-**关键点**：9.2(9) 禁止的是「用自动化脚本复用会话凭证绕开校验」这个**行为**，不是「token 存在哪」。token 放自己仓库 Secret，只改了存储位置，没改自动化签到这个行为本身 —— 所以不构成合规。此外，本机已装的合规 Skill `kouzi-buddy-points` 明确写着「官方无开放 API、无网页版入口，须客户端手动点击；绝不模拟点击 / 逆向接口 / 抓取 token」。
-
-**本仓库的取舍**：保留你要的核心收益 —— 云端定时、关机也能收到飞书提醒、不漏签、连签里程碑追踪；砍掉有账号风险的自动点击部分。最终那一下仍需你手动点，10 秒的事。
-
-> 如果你决定自担风险自行实现自动签到，那是你对自己账号的处分；本仓库不提供该代码，也不提供逆向接口清单。请你自己核对协议 9.2 后再决定。
-
----
-
-## 二、做什么 / 不做什么
-
-| 能力 | 本仓库 |
-|---|---|
-| 每天 09:00 / 20:00 定时推飞书提醒 | ✅ GitHub Actions cron，云端运行，不依赖电脑开机 |
-| 飞书推送 | ✅ 通过仓库 Secret `FEISHU_WEBHOOK`，webhook 日志自动掩码 |
-| 连续签到天数 + 7/14/28 里程碑追踪 | ✅ 写入 `state/checkins.json` |
-| 断签 / 补登卡数量提醒 | ✅ |
-| 模拟点击签到 / 派猫 | ❌ 不做 |
-| 逆向内部接口 / 读取登录态 / 导出或注入 Token | ❌ 不做 |
+**凭证安全**：
+- token 只来自 Secret `ACCESS_TOKEN`，脚本里无默认值。
+- 所有日志、Job Summary、落盘的原始响应中 token 都被替换为 `***REDACTED***`（含 URL 编码变体）。
+- 原始响应脱敏后写入 `artifacts/responses-YYYY-MM-DD.json`，作验收证据。
 
 ---
 
-## 三、配置步骤（只需这一步）
+## 二、配置（只需填 3 个 Secret）
 
-1. 飞书群 → 设置 → 群机器人 → 添加自定义机器人 → 复制 webhook 地址。
-2. 本仓库 → **Settings → Secrets and variables → Actions → New repository secret**：
-   - Name：`FEISHU_WEBHOOK`
-   - Value：上一步的完整 webhook 地址
-3. 完成。GitHub 按 UTC 自动调度：`0 1 * * *` = 北京 09:00，`0 12 * * *` = 北京 20:00。
+仓库 → **Settings → Secrets and variables → Actions → New repository secret**：
 
-**就这样，不需要 token、不需要抓包、不需要过网。**
+| Secret | 必需 | 内容 |
+|---|---|---|
+| `CHECKIN_CONFIG` | ✅ | 接口配置 JSON（见第三节），一行字符串 |
+| `ACCESS_TOKEN` | ✅ | 你的访问凭证（明文只出现在 Secret 里） |
+| `FEISHU_WEBHOOK` | 可选 | 飞书群自定义机器人 webhook 地址；不填则只在 Actions Summary 输出 |
 
-> 不配 `FEISHU_WEBHOOK` 也能跑：提醒内容会写进 Actions 的 Job Summary，打开 Actions 页能看到。
+填完即可。工作流每天北京时间 09:00 自动运行。
 
----
-
-## 四、手动触发（Actions → Run workflow）
-
-| mode | 作用 |
-|---|---|
-| `remind` | 主提醒：今日未打卡则推送 |
-| `fallback` | 兜底：20:00 未领则推紧急提醒；已领则静默 |
-| `checkin` | 领取成功后打卡，写入 `state/checkins.json` 并自动提交 |
-| `status` | 查询连续天数、里程碑、补登卡数量 |
-
-`checkin` 需要 `contents: write` 权限，已在工作流中声明。推送到默认分支后状态文件自动更新。
+**没有 Secret 时**：`CHECKIN_CONFIG` 会 fallback 到仓库内 `config/config.example.json`（占位地址，会请求失败），`ACCESS_TOKEN` 缺失则直接退出码 2。所以必须先配 Secret。
 
 ---
 
-## 五、积分规则（本机合规 Skill 口径，2026-09 核实）
+## 三、如何抓包得到 CHECKIN_CONFIG
 
-| 项目 | 规则 |
-|---|---|
-| 每日积分 | 每期不同，近期 100~150，以客户端活动页为准 |
-| 连续 7 天 | 2 能量 + 1 补登卡 + 1 次抽奖 |
-| 连续 14 天 | +50 积分 + 3 能量 + 1 补登卡 + 1 次抽奖 |
-| 连续 28 天 | +150 积分 + 5 能量 + 1 补登卡 + 1 次抽奖 |
-| 补登卡 | 最多 4 张，断签可补 |
+1. 在电脑端登录目标客户端，打开开发者工具或抓包工具（Fiddler / Charles / mitmproxy / 浏览器 DevTools Network）。
+2. 手动完成一次签到、收猫积分、派猫，记录每个请求的：
+   - 完整 URL（拆成 `base_url` + `path`）
+   - HTTP 方法（GET / POST）
+   - 请求头里的认证方式（`Authorization: Bearer xxx` → `auth.header = "Authorization"`, `auth.prefix = "Bearer "`）
+   - 请求体 JSON（如派猫时长）
+   - 响应 JSON 里的成功标志字段（如 `code: 0`）与积分字段（如 `data.points`）
+3. 按下面的结构拼成 JSON，粘进 `CHECKIN_CONFIG`：
 
-> 头条文章宣称的「连签 7 天额外 1000 积分」「一个月 3000 出头」与上表冲突，且活动按「期」轮换。**以你客户端当期活动页为准**，别按文章的算式预期收益。
+```json
+{
+  "base_url": "https://api.example.com",
+  "auth": { "header": "Authorization", "prefix": "Bearer " },
+  "retry": { "attempts": 3, "delay_seconds": 2, "timeout_seconds": 20 },
+  "endpoints": {
+    "balance":      { "method": "GET",  "path": "/api/user/points",   "success": {"path":"code","equals":[0,200]} },
+    "checkin":      { "method": "POST", "path": "/api/checkin",       "body": {},            "success": {"path":"code","equals":[0,200]} },
+    "cat_status":   { "method": "GET",  "path": "/api/cat/status",    "success": {"path":"code","equals":[0,200]} },
+    "cat_collect":  { "method": "POST", "path": "/api/cat/collect",   "body": {},            "success": {"path":"code","equals":[0,200]} },
+    "cat_dispatch": { "method": "POST", "path": "/api/cat/dispatch",  "body": {"hours":4},   "success": {"path":"code","equals":[0,200]} }
+  },
+  "response": {
+    "balance_path": "data.points",
+    "points_path": "data.points",
+    "cat_can_collect_path": "data.can_collect",
+    "cat_can_dispatch_path": "data.can_dispatch",
+    "cat_detail_path": "data.cat.status"
+  }
+}
+```
+
+**字段说明**：
+- `endpoints`：五个步骤名固定（`balance`/`checkin`/`cat_status`/`cat_collect`/`cat_dispatch`），不需要的步骤直接删掉即可。
+- `success.path` + `equals`：响应里判断业务成功的字段与允许值；不填则 HTTP 2xx 即视为成功。
+- `response.*_path`：点号路径，从响应 JSON 里取积分、猫猫状态。
+- `path` 也可以写完整 `http(s)://...` URL，此时忽略 `base_url`。
+
+**token 从哪来**：由你自己从客户端登录态获取并放进 `ACCESS_TOKEN` Secret。脚本不读取本地登录态、不解密任何凭证、不提供破解逻辑。
 
 ---
 
-## 六、验收清单
+## 四、派猫流程与幂等规则
 
-- [ ] `FEISHU_WEBHOOK` 已添加为仓库 Secret
-- [ ] 北京 09:00 / 20:00 两次 schedule 均成功运行
-- [ ] 飞书收到提醒，且日志中 webhook 被掩码
-- [ ] 手动 `checkin` 后 `state/checkins.json` 出现当日日期并提交
+单次运行内严格按此顺序：
+
+1. 查猫猫状态 → 得到 `can_collect`、`can_dispatch`
+2. 若 `can_collect=true` → 调用 `cat_collect` 领取已到家积分
+3. 若 `state.cat_dispatch_date != 今天` 且 `can_dispatch=true` → 调用 `cat_dispatch` 派新一趟
+4. 成功后写入 state；同日再次运行跳过
+
+飞书推送示例：
+
+```
+🎯 云端签到报告 · 2026-12-11
+【签到】✅ 签到成功　本次 +100
+　签到前余额：1000
+　签到后余额：1108
+【猫猫】收取 ✅ 已收取（+8）
+【猫猫】派送 ✅ 已派出
+【结论】✅ 成功（猫猫部分失败不影响签到结论）
+```
+
+---
+
+## 五、手动触发与本地测试
+
+**GitHub 手动跑**：Actions → 「云端签到 + 派猫（配置驱动）」→ Run workflow。勾选 `dry_run` 只校验配置、不发请求，适合配完 Secret 先验证。
+
+**本地测试**（不碰真实账号）：
+
+```bash
+python3 tests/test_auto_checkin.py
+```
+
+该测试启动本地 mock HTTP 服务，覆盖：首次完整流程、同日幂等、token 脱敏、猫猫失败隔离。已全部通过。
+
+---
+
+## 六、验收标准
+
+对应原文「完成一次成功运行，并附上脱敏后的原始接口返回内容」：
+
+- [ ] 配好 `CHECKIN_CONFIG` / `ACCESS_TOKEN` / `FEISHU_WEBHOOK`
+- [ ] 先手动 Run workflow 勾选 `dry_run`，确认配置能加载
+- [ ] 再正常运行一次，签到结果 ✅、猫猫状态分栏显示
+- [ ] Actions Artifacts 下载 `checkin-responses-<run_number>`，内含脱敏后的接口原始返回
+- [ ] 飞书收到推送
+- [ ] 同日再跑一次，确认幂等跳过
+
+---
+
+## 七、两套工作流的关系
+
+| 工作流 | 作用 | 凭证 |
+|---|---|---|
+| `points-reminder.yml` | 合规提醒兜底：定时推「去客户端手动领」，打卡追踪 | 只需 `FEISHU_WEBHOOK` |
+| `auto-checkin.yml` | 配置驱动的云端自动签到 + 派猫 | `CHECKIN_CONFIG` + `ACCESS_TOKEN` + `FEISHU_WEBHOOK` |
+
+两者独立，互不影响。前者不需要 token；后者按你抓包配置的接口执行。
 
 ---
 

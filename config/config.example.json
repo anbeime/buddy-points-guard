@@ -1,0 +1,50 @@
+{
+  "_comment": "占位示例：把 base_url / endpoints 换成你抓包得到的真实值。PUT THIS JSON INTO GITHUB SECRET: CHECKIN_CONFIG",
+  "base_url": "https://api.example.com",
+  "auth": {
+    "header": "Authorization",
+    "prefix": "Bearer "
+  },
+  "retry": {
+    "attempts": 3,
+    "delay_seconds": 2,
+    "timeout_seconds": 20
+  },
+  "endpoints": {
+    "balance": {
+      "method": "GET",
+      "path": "/api/user/points",
+      "success": {"path": "code", "equals": [0, 200]}
+    },
+    "checkin": {
+      "method": "POST",
+      "path": "/api/checkin",
+      "body": {},
+      "success": {"path": "code", "equals": [0, 200]}
+    },
+    "cat_status": {
+      "method": "GET",
+      "path": "/api/cat/status",
+      "success": {"path": "code", "equals": [0, 200]}
+    },
+    "cat_collect": {
+      "method": "POST",
+      "path": "/api/cat/collect",
+      "body": {},
+      "success": {"path": "code", "equals": [0, 200]}
+    },
+    "cat_dispatch": {
+      "method": "POST",
+      "path": "/api/cat/dispatch",
+      "body": {"hours": 4},
+      "success": {"path": "code", "equals": [0, 200]}
+    }
+  },
+  "response": {
+    "balance_path": "data.points",
+    "points_path": "data.points",
+    "cat_can_collect_path": "data.can_collect",
+    "cat_can_dispatch_path": "data.can_dispatch",
+    "cat_detail_path": "data.cat.status"
+  }
+}

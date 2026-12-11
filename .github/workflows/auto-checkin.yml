@@ -1,0 +1,71 @@
+name: 云端签到 + 派猫（配置驱动）
+
+# 接口全部来自仓库 Secret CHECKIN_CONFIG；凭证来自 Secret ACCESS_TOKEN。
+# 脚本不内置任何平台接口名、不存储明文凭证。
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 北京时间 09:00（UTC+8）
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅校验配置，不发起请求"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: buddy-points-auto-checkin
+  cancel-in-progress: false
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Python
+        id: py
+        shell: bash
+        run: echo "path=$(command -v python3 || command -v python)" >> "$GITHUB_OUTPUT"
+
+      - name: Run auto check-in
+        shell: bash
+        env:
+          CHECKIN_CONFIG: ${{ secrets.CHECKIN_CONFIG }}
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          TZ: Asia/Shanghai
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            FLAGS="--dry-run"
+          fi
+          "${{ steps.py.outputs.path }}" scripts/auto_checkin.py --state state/checkin-state.json $FLAGS
+
+      - name: Upload redacted responses
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkin-responses-${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Commit state
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/checkin-state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: check-in state $(date -u +%F)"
+            git push
+          else
+            echo "No state change"
+          fi
