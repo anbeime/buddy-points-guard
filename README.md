@@ -145,6 +145,18 @@ python3 tests/test_auto_checkin.py
 
 该测试启动本地 mock HTTP 服务，覆盖：首次完整流程、同日幂等、token 脱敏、猫猫失败隔离。已全部通过。
 
+**一键验收**（把上面的体检 + 测试 + 状态汇总压成一条命令；不读 token、不联网）：
+
+```bash
+python3 scripts/fast.py              # 全跑，输出 READY / NEEDS FIX
+python3 scripts/fast.py --check      # 只体检配置
+python3 scripts/fast.py --test       # 只跑 mock 测试
+python3 scripts/fast.py --status     # 只看本地签到状态
+python3 scripts/fast.py --emit-secret  # 输出一行 JSON，直接粘进 CHECKIN_CONFIG Secret
+```
+
+`--emit-secret` 只输出接口配置（来自 `config/config.workbuddy.json`），**不含任何凭证**。本地验收 6 步压到 1 步；真实云端验收仍需你配置 Secret 并在 Actions 手动触发一次。
+
 ---
 
 ## 六、验收标准
