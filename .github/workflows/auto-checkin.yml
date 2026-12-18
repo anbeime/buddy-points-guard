@@ -1,7 +1,9 @@
 name: 云端签到 + 派猫（配置驱动）
 
-# 接口全部来自仓库 Secret CHECKIN_CONFIG；凭证来自 Secret ACCESS_TOKEN。
-# 脚本不内置任何平台接口名、不存储明文凭证。
+# 2026-12-18 14:45 变更：按 TOP 明确决定恢复每日定时自动签到，
+# 推翻知易绿卡 B-WBPTS-1211 的旧裁决（该裁决认为不应复用客户端会话凭证走云端自动化）。
+# 保留凭证 gate：未配置 ACCESS_TOKEN / CHECKIN_CONFIG 时只提示并跳过，不再每天报红。
+# 风险由 TOP 承担：平台协议 9.2(9) 对复用客户端会话凭证的合规风险（见黄卡 10466 / 蓝卡 10476）。
 
 on:
   schedule:
@@ -29,12 +31,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Gate credentials
+        id: gate
+        shell: bash
+        env:
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          CHECKIN_CONFIG: ${{ secrets.CHECKIN_CONFIG }}
+        run: |
+          if [ -z "$ACCESS_TOKEN" ] || [ -z "$CHECKIN_CONFIG" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=自动签到待配置::未配置 ACCESS_TOKEN / CHECKIN_CONFIG，本次跳过（exit 0）；配置后每日 09:00 自动运行，日常提醒仍见 points-reminder.yml。"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve Python
+        if: steps.gate.outputs.enabled == 'true'
         id: py
         shell: bash
         run: echo "path=$(command -v python3 || command -v python)" >> "$GITHUB_OUTPUT"
 
       - name: Run auto check-in
+        if: steps.gate.outputs.enabled == 'true'
         shell: bash
         env:
           CHECKIN_CONFIG: ${{ secrets.CHECKIN_CONFIG }}
@@ -49,7 +67,7 @@ jobs:
           "${{ steps.py.outputs.path }}" scripts/auto_checkin.py --state state/checkin-state.json $FLAGS
 
       - name: Upload redacted responses
-        if: always()
+        if: ${{ always() && steps.gate.outputs.enabled == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: checkin-responses-${{ github.run_number }}
@@ -58,6 +76,7 @@ jobs:
           retention-days: 7
 
       - name: Commit state
+        if: steps.gate.outputs.enabled == 'true'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
